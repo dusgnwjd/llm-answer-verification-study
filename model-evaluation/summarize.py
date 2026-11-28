@@ -256,7 +256,10 @@ def main() -> int:
     if expected_n < 1:
         parser.error("--expected-per-cell must be positive")
     defaults = [DATA / f"{name}.jsonl" for name in ("oss", "flash", "luna")]
-    paths = args.input or [*filter(Path.is_file, defaults), *sorted((HERE / "records").glob("*.jsonl"))]
+    records = sorted((HERE / "records").glob("*.jsonl"))
+    if any(path.name.startswith("ovh-gpt-oss-20b-") for path in records):
+        defaults = [path for path in defaults if path.name != "oss.jsonl"]
+    paths = args.input or [*filter(Path.is_file, defaults), *records]
     all_rows: list[dict[str, Any]] = []
     issues = list(initial_errors)
     for path in paths:

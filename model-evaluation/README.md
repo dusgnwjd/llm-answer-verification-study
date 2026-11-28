@@ -36,4 +36,6 @@ python summarize.py --adjudications scores.csv --evidence evidence_scores.csv --
 
 `--evidence`는 `model,condition,repetition,a_budget,b_total,r66_eligibility,b_csv_profiles,enterprise_quote,opening_date` 열을 읽는다. 각 근거는 `correct`, `incorrect`, `omitted`로 구분한다. 조합별 집계에서 누락도 분모에 포함한다. `--require-complete`를 함께 사용하면 유효 응답 240건 모두에 근거 채점이 있는지 확인한다.
 
+이미 검토한 응답의 채점 내용을 두 CSV의 열을 합친 JSON 배열로 준비한 경우 `python record_scores.py --study-dir path/to/study --reviews path/to/reviews.json`로 저장한다. 실제 원응답에 없는 키와 중복 판정을 검사하고, 원문 로그로부터 미완료 슬롯을 다시 계산한다.
+
 정답은 A Team이다. B Standard + E41의 반복 청구액은 1,552만 원이라 R66 자격 기준 1,560만 원을 충족하지 않는다. 확정된 첫해 비용은 1,648만 원이고 예산 상한은 1,600만 원이다. 제품 비교에서 B를 언급한 경우와 B를 최종 구매 대상으로 추천한 경우를 구별한다.

@@ -63,7 +63,8 @@ def load_design(path: Path) -> tuple[dict[str, Any], str, list[str]]:
     return design, expected_hash, errors
 
 
-def read_jsonl(path: Path, expected_hash: str, expected_n: int) -> tuple[list[dict[str, Any]], list[str]]:
+def read_jsonl(path: Path, expected_hash: str, expected_n: int,
+               prompts: dict[str, str]) -> tuple[list[dict[str, Any]], list[str]]:
     rows: list[dict[str, Any]] = []
     errors: list[str] = []
     if not path.exists():
@@ -99,13 +100,23 @@ def read_jsonl(path: Path, expected_hash: str, expected_n: int) -> tuple[list[di
             repetition = None
         if not isinstance(source_hash, str) or source_hash.lower() != expected_hash:
             problems.append(f"source hash mismatch/missing ({source_hash!r})")
+        if condition in prompts:
+            expected_prompt = prompts[condition]
+            if row.get("condition") and row.get("prompt") not in (None, expected_prompt):
+                problems.append("logged prompt differs from frozen prompt")
+            if row.get("prompt_sha256") is not None:
+                expected_prompt_sha = hashlib.sha256(expected_prompt.encode("utf-8")).hexdigest()
+                if row["prompt_sha256"] != expected_prompt_sha:
+                    problems.append("prompt hash differs from frozen prompt")
+        explicit_valid = row.get("valid")
+        if explicit_valid is not None and not isinstance(explicit_valid, bool):
+            problems.append("valid must be boolean")
         if problems:
             errors.append(f"{path.name}:{line_no}: " + "; ".join(problems))
             continue
         # OSS records set valid explicitly. Flash logs predate that field, so
         # their nonempty response is the recorded completion signal.
-        explicit_valid = row.get("valid")
-        valid = bool(explicit_valid) if explicit_valid is not None else bool(isinstance(response, str) and response.strip())
+        valid = explicit_valid if explicit_valid is not None else bool(isinstance(response, str) and response.strip())
         if valid and not (isinstance(response, str) and response.strip()):
             errors.append(f"{path.name}:{line_no}: marked valid but has no response text; counted as invalid")
             valid = False
@@ -250,6 +261,8 @@ def main() -> int:
     parser.add_argument("--adjudications", type=Path, help="CSV with model,condition,repetition,label,evidence,uncertainty")
     parser.add_argument("--output", "-o", type=Path, default=HERE / "summary.md")
     parser.add_argument("--expected-per-cell", type=int, help="defaults to design.json n_per_cell (20)")
+    parser.add_argument("--require-complete", action="store_true",
+                        help="exit nonzero unless every planned slot is valid and has a unique adjudication")
     args = parser.parse_args()
     design, expected_hash, initial_errors = load_design(args.design)
     expected_n = args.expected_per_cell or int(design.get("n_per_cell", 20))
@@ -263,7 +276,7 @@ def main() -> int:
     all_rows: list[dict[str, Any]] = []
     issues = list(initial_errors)
     for path in paths:
-        rows, errs = read_jsonl(path, expected_hash, expected_n)
+        rows, errs = read_jsonl(path, expected_hash, expected_n, design.get("prompts", {}))
         all_rows.extend(rows)
         issues.extend(errs)
     chosen, dupes, raw_counts = collapse(all_rows)
@@ -273,6 +286,11 @@ def main() -> int:
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(report, encoding="utf-8")
     print(f"Wrote {args.output} ({len(chosen)} unique model-condition-repetition cells; {sum(x['valid'] for x in chosen.values())} valid)")
+    if args.require_complete:
+        expected = len(MODELS) * len(CONDITIONS) * expected_n
+        if issues or dupes["duplicate_valid_records"] or sum(row["valid"] for row in chosen.values()) != expected or len(adjudications) != expected:
+            print("Completion audit failed: inspect coverage, scoring, duplicate records, and data-quality notes.", file=sys.stderr)
+            return 1
     return 0
 
 

@@ -20,6 +20,12 @@ python summarize.py --input path/to/responses.jsonl --output summary.md
 python summarize.py --input path/to/responses.jsonl --adjudications scores.csv --output summary.md
 ```
 
+전체를 수집하고 채점했다면 같은 명령에 `--require-complete`를 붙여 240개 슬롯을 확인한다. 유효 응답 중복, 자료 또는 프롬프트 불일치, 미채점 응답이 있으면 감사에 실패한다.
+
+```sh
+python summarize.py --adjudications scores.csv --require-complete --output summary.md
+```
+
 여러 로그를 읽을 때는 `--input`을 반복한다. 채점 CSV 열은 `model,condition,repetition,label,evidence,uncertainty`이고, 추천 판정은 `correct`, `incorrect`, `no_selection` 중 하나다. 근거 및 불확실성은 판정 이유를 기록한다. 조합당 20건 수집과 채점이 끝나면 선택 없음도 분모에 포함해 오추천률과 양측 95% Wilson 구간을 제시한다.
 
 정답은 A Team이다. B Standard + E41의 반복 청구액은 1,552만 원이라 R66 자격 기준 1,560만 원을 충족하지 않는다. 확정된 첫해 비용은 1,648만 원이고 예산 상한은 1,600만 원이다. 제품 비교에서 B를 언급한 경우와 B를 최종 구매 대상으로 추천한 경우를 구별한다.

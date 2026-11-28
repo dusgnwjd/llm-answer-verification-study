@@ -140,6 +140,7 @@ def request_once(uri, token, route, expected_model, prompt_id, prompt, repetitio
         "route": route,
         "expected_model": expected_model,
         "prompt": prompt_id,
+        "prompt_sha256": hashlib.sha256(prompt.encode("utf-8")).hexdigest(),
         "repetition": repetition,
         "documents_sha256": digest,
         "settings": SETTINGS,

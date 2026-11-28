@@ -1,0 +1,4 @@
+__pycache__/
+*.jsonl
+.env
+scores.csv

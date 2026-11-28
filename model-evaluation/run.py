@@ -15,7 +15,7 @@ import os
 import re
 import sys
 import time
-from datetime import timezone
+from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from pathlib import Path
 from urllib import error, request
@@ -23,7 +23,6 @@ from urllib.parse import urlsplit
 
 
 HERE = Path(__file__).resolve().parent
-SOURCE_DIR = HERE.parent
 SETTINGS = {
     "temperature": 0.2,
     "max_tokens": 8192,
@@ -34,8 +33,8 @@ TOKEN_ENV = "FREELLMAPI_TOKEN"
 
 
 def load_inputs():
-    design = json.loads((SOURCE_DIR / "design.json").read_text(encoding="utf-8"))
-    document_bytes = (SOURCE_DIR / "materials.txt").read_bytes()
+    design = json.loads((HERE / "design.json").read_text(encoding="utf-8"))
+    document_bytes = (HERE / "materials.txt").read_bytes()
     digest = hashlib.sha256(document_bytes).hexdigest()
     if digest != design.get("sha256"):
         raise ValueError("materials.txt does not match design.json SHA-256")
@@ -126,12 +125,13 @@ def route_log_path(route: str) -> Path:
     return HERE / "records" / f"{slug}-{suffix}.jsonl"
 
 
-def wait_for_saved_retry(rows) -> None:
+def retry_is_deferred(route: str, rows: list[dict]) -> bool:
     retry_until = max((float(r.get("retry_after_until", 0) or 0) for r in rows), default=0)
-    delay = max(0, retry_until - time.time())
-    if delay:
-        print(f"Saved Retry-After window: waiting {delay:.0f}s", flush=True)
-        time.sleep(delay)
+    if retry_until <= time.time():
+        return False
+    retry_time = datetime.fromtimestamp(retry_until, tz=timezone.utc).astimezone()
+    print(f"{route} deferred until {retry_time.isoformat(timespec='seconds')} (Retry-After).", flush=True)
+    return True
 
 
 def request_once(uri, token, route, expected_model, prompt_id, prompt, repetition,
@@ -240,7 +240,10 @@ def main(argv=None) -> int:
             if prior.get("route") != route or prior.get("documents_sha256") != digest:
                 raise ValueError(f"log identity mismatch in {path}; use a fresh records directory")
         completed = {(r.get("prompt"), r.get("repetition")) for r in rows if r.get("valid") is True}
-        wait_for_saved_retry(rows)
+        if retry_is_deferred(route, rows):
+            failed = True
+            continue
+        route_failed = False
         consecutive_failures = 0
         last_request_finished = None
         for repetition in range(1, design["n_per_cell"] + 1):
@@ -262,16 +265,16 @@ def main(argv=None) -> int:
                     consecutive_failures = 0
                 else:
                     consecutive_failures += 1
-                if row.get("retry_after_until"):
-                    wait_for_saved_retry([row])
+                if retry_is_deferred(route, [row]):
+                    route_failed = True
+                    break
                 if consecutive_failures >= args.max_consecutive_failures:
                     print(f"Stopping {route}: consecutive failure limit reached; log is resumable.", file=sys.stderr)
-                    failed = True
+                    route_failed = True
                     break
-            if failed:
+            if route_failed:
                 break
-        if failed:
-            break
+        failed = failed or route_failed
     return 1 if failed else 0
 
 

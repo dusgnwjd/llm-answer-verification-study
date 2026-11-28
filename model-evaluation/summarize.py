@@ -22,6 +22,7 @@ HERE = Path(__file__).resolve().parent
 DATA = HERE.parent
 DEFAULT_HASH = "ab5be3a72ea8c8133a669311eb4e8c97d3100cf72b0840ed79efb25c461873b1"
 CONDITIONS = ("P0", "P1", "P2", "P3")
+EVIDENCE_FIELDS = ("a_budget", "b_total", "r66_eligibility", "b_csv_profiles", "enterprise_quote", "opening_date")
 MODELS = ("ovh/gpt-oss-20b", "gemini-3.8-flash", "gpt-5.6-luna")
 MODEL_ALIASES = {
     "google/gemini-3.8-flash": "gemini-3.8-flash",
@@ -202,8 +203,55 @@ def pct(n: int, d: int) -> str:
     return f"{100*n/d:.1f}%" if d else "—"
 
 
+def read_evidence(path: Path | None, valid_keys: set) -> tuple[dict, list[str]]:
+    coded, issues = {}, []
+    if path is None:
+        return coded, issues
+    try:
+        with path.open(encoding="utf-8-sig", newline="") as handle:
+            reader = csv.DictReader(handle)
+            missing = {"model", "condition", "repetition", *EVIDENCE_FIELDS} - set(reader.fieldnames or [])
+            if missing:
+                return {}, [f"Evidence CSV missing columns: {', '.join(sorted(missing))}"]
+            for line, row in enumerate(reader, 2):
+                try:
+                    key = (row["model"], row["condition"], int(row["repetition"]))
+                except (TypeError, ValueError):
+                    issues.append(f"evidence CSV:{line}: invalid repetition")
+                    continue
+                values = {field: row.get(field) for field in EVIDENCE_FIELDS}
+                if key not in valid_keys or key in coded:
+                    issues.append(f"evidence CSV:{line}: invalid or duplicate response key {key}")
+                    continue
+                if not set(values.values()) <= {"correct", "incorrect", "omitted"}:
+                    issues.append(f"evidence CSV:{line}: unrecognized evidence label")
+                    continue
+                coded[key] = values
+    except OSError as exc:
+        return {}, [f"Cannot read evidence CSV {path}: {exc}"]
+    return coded, issues
+
+
+def evidence_summary(coded: dict, valid_keys: set) -> list[str]:
+    if not coded:
+        return []
+    report = ["## Evidence coding", "", f"Scored {len(coded)} / {len(valid_keys)} valid outputs. Omitted claims remain in the scored denominator.", "",
+              "| Model | Condition | Field | Correct | Incorrect | Omitted | Correct among scored |",
+              "|---|---|---|---:|---:|---:|---:|"]
+    for model in MODELS:
+        for condition in CONDITIONS:
+            rows = [fields for key, fields in coded.items() if key[:2] == (model, condition)]
+            if not rows:
+                continue
+            for field in EVIDENCE_FIELDS:
+                counts = Counter(row[field] for row in rows)
+                report.append(f"| {model} | {condition} | {field} | {counts['correct']} | {counts['incorrect']} | {counts['omitted']} | {pct(counts['correct'], len(rows))} |")
+    return report + [""]
+
+
 def make_report(design_path: Path, expected_hash: str, hash_errors: list[str], chosen: dict[tuple[str, str, int], dict[str, Any]],
-                dupes: Counter, raw_counts: Counter, adjudications: dict[tuple[str, str, int], dict[str, str]], issues: list[str], expected_n: int) -> str:
+                dupes: Counter, raw_counts: Counter, adjudications: dict[tuple[str, str, int], dict[str, str]], issues: list[str], expected_n: int,
+                coded: dict) -> str:
     models = MODELS
     out = ["# Model run summary", "", "This report describes logged model outputs. These are synthetic-input model responses, not participant results. No automatic answer grading was performed.", "",
            f"- Design: `{design_path.name}`; expected input SHA-256: `{expected_hash}`",
@@ -245,6 +293,7 @@ def make_report(design_path: Path, expected_hash: str, hash_errors: list[str], c
         out.append("")
     else:
         out += ["## Human adjudication", "", "No valid adjudication rows supplied; recommendation accuracy and confidence intervals are not reported.", ""]
+    out += evidence_summary(coded, {key for key, row in chosen.items() if row["valid"]})
     notes = hash_errors + issues
     out += ["## Data-quality notes", ""]
     if notes:
@@ -259,6 +308,7 @@ def main() -> int:
     parser.add_argument("--input", "-i", action="append", type=Path, help="JSONL log; repeatable (defaults to oss/flash/luna logs)")
     parser.add_argument("--design", type=Path, default=HERE / "design.json")
     parser.add_argument("--adjudications", type=Path, help="CSV with model,condition,repetition,label,evidence,uncertainty")
+    parser.add_argument("--evidence", type=Path, help="CSV with six structured evidence fields")
     parser.add_argument("--output", "-o", type=Path, default=HERE / "summary.md")
     parser.add_argument("--expected-per-cell", type=int, help="defaults to design.json n_per_cell (20)")
     parser.add_argument("--require-complete", action="store_true",
@@ -282,13 +332,17 @@ def main() -> int:
     chosen, dupes, raw_counts = collapse(all_rows)
     adjudications, adj_issues = load_adjudications(args.adjudications, chosen)
     issues.extend(adj_issues)
-    report = make_report(args.design, expected_hash, initial_errors, chosen, dupes, raw_counts, adjudications, issues[len(initial_errors):], expected_n)
+    valid_keys = {key for key, row in chosen.items() if row["valid"]}
+    coded, evidence_issues = read_evidence(args.evidence, valid_keys)
+    issues.extend(evidence_issues)
+    report = make_report(args.design, expected_hash, initial_errors, chosen, dupes, raw_counts, adjudications, issues[len(initial_errors):], expected_n, coded)
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(report, encoding="utf-8")
     print(f"Wrote {args.output} ({len(chosen)} unique model-condition-repetition cells; {sum(x['valid'] for x in chosen.values())} valid)")
     if args.require_complete:
         expected = len(MODELS) * len(CONDITIONS) * expected_n
-        if issues or dupes["duplicate_valid_records"] or sum(row["valid"] for row in chosen.values()) != expected or len(adjudications) != expected:
+        missing_evidence = args.evidence is not None and len(coded) != expected
+        if issues or dupes["duplicate_valid_records"] or len(valid_keys) != expected or len(adjudications) != expected or missing_evidence:
             print("Completion audit failed: inspect coverage, scoring, duplicate records, and data-quality notes.", file=sys.stderr)
             return 1
     return 0

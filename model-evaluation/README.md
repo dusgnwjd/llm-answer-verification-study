@@ -15,6 +15,12 @@ python run.py --base-url http://127.0.0.1:31415 \
 
 ## 집계와 채점
 
+Luna는 Codex에서 `gpt-5.6-luna`와 `low`를 지정한 새 서브에이전트로 실행할 수 있다. 완료된 응답 원문을 조건·반복 번호가 들어간 UTF-8 텍스트 파일로 저장한다. 예를 들어 `P1-02.txt`는 P1의 두 번째 시행이다. 실행과 저장이 확인된 슬롯만 다음 명령으로 가져온다.
+
+```sh
+python import_luna_trials.py --trials path/to/raw --output path/to/luna.jsonl P1-02
+```
+
 ```sh
 python summarize.py --input path/to/responses.jsonl --output summary.md
 python summarize.py --input path/to/responses.jsonl --adjudications scores.csv --output summary.md
